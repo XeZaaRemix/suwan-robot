@@ -219,12 +219,14 @@
       audioAnimFrame = requestAnimationFrame(render);
     }
 
-    // แตะหน้าจอเพื่อเริ่มหรือจบการสนทนา
-    document.body.addEventListener('click', async () => {
-      if (isConnecting) return;
+    // ควบคุมการสนทนาด้วยการแตะ คลิก หรือ Spacebar
+    let isEnding = false;
+    async function toggleConversation() {
+      if (isConnecting || isEnding) return;
 
       // หากกำลังคุยอยู่ -> แตะเพื่อวางสาย
       if (isConnected && conversation) {
+        isEnding = true;
         try {
           await conversation.endSession();
         } catch (e) {
@@ -235,6 +237,7 @@
         document.body.className = '';
         if (audioAnimFrame) cancelAnimationFrame(audioAnimFrame);
         bars.forEach(bar => (bar.style.height = '14px'));
+        isEnding = false;
         return;
       }
 
@@ -280,6 +283,15 @@
         isConnecting = false;
         document.body.className = '';
       }
+    }
+
+    document.body.addEventListener('click', toggleConversation);
+
+    window.addEventListener('keydown', (event) => {
+      if (event.code !== 'Space' && event.key !== ' ' && event.key !== 'Spacebar') return;
+      event.preventDefault();
+      if (event.repeat || event.isComposing) return;
+      toggleConversation();
     });
   </script>
 </body>
