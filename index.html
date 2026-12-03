@@ -221,11 +221,17 @@
 
     // ควบคุมการสนทนาด้วยการแตะ คลิก หรือ Spacebar
     let isEnding = false;
-    async function toggleConversation() {
-      if (isConnecting || isEnding) return;
+    let endAfterConnect = false;
+    async function controlConversation(action = 'toggle') {
+      if (isConnecting) {
+        if (action === 'end') endAfterConnect = true;
+        return;
+      }
+      if (isEnding) return;
 
       // หากกำลังคุยอยู่ -> แตะเพื่อวางสาย
       if (isConnected && conversation) {
+        if (action === 'start') return;
         isEnding = true;
         try {
           await conversation.endSession();
@@ -241,24 +247,29 @@
         return;
       }
 
+      if (action === 'end') return;
+
       // หากยังไม่เริ่ม -> ขอสิทธิ์ไมค์และเริ่มสนทนา
       try {
         isConnecting = true;
         document.body.className = 'listening';
 
-        await navigator.mediaDevices.getUserMedia({ audio: true });
+        const permissionStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        permissionStream.getTracks().forEach(track => track.stop());
+        if (endAfterConnect) {
+          document.body.className = '';
+          return;
+        }
 
         conversation = await Conversation.startSession({
           agentId: AGENT_ID,
           onConnect: () => {
             isConnected = true;
-            isConnecting = false;
             document.body.className = 'listening';
             startAudioLoop();
           },
           onDisconnect: () => {
             isConnected = false;
-            isConnecting = false;
             document.body.className = '';
             if (audioAnimFrame) cancelAnimationFrame(audioAnimFrame);
             bars.forEach(bar => (bar.style.height = '14px'));
@@ -274,24 +285,32 @@
           onError: (err) => {
             console.error('Conversation error:', err);
             isConnected = false;
-            isConnecting = false;
             document.body.className = '';
           }
         });
       } catch (error) {
         console.error('Start failed:', error);
-        isConnecting = false;
         document.body.className = '';
+      } finally {
+        isConnecting = false;
+        if (endAfterConnect) {
+          endAfterConnect = false;
+          await controlConversation('end');
+        }
       }
     }
 
-    document.body.addEventListener('click', toggleConversation);
+    document.body.addEventListener('click', () => controlConversation());
 
     window.addEventListener('keydown', (event) => {
-      if (event.code !== 'Space' && event.key !== ' ' && event.key !== 'Spacebar') return;
+      const isSpace = event.code === 'Space' || event.key === ' ' || event.key === 'Spacebar';
+      const key = event.key.toLowerCase();
+      const action = isSpace ? 'toggle' : key === 'j' ? 'start' : key === 'k' ? 'end' : null;
+      if (!action) return;
+      if (!isSpace && (event.ctrlKey || event.metaKey || event.altKey)) return;
       event.preventDefault();
       if (event.repeat || event.isComposing) return;
-      toggleConversation();
+      controlConversation(action);
     });
   </script>
 </body>
