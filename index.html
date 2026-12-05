@@ -119,6 +119,14 @@
       box-shadow: 0 0 24px rgba(56, 189, 248, 0.9);
     }
 
+    .session-status {
+      position: fixed;
+      inset: auto 1rem 1rem;
+      color: #e2e8f0;
+      font: 1rem/1.5 system-ui, sans-serif;
+      text-align: center;
+    }
+
     @keyframes floatEye {
       0%, 100% { transform: translateY(0); }
       50% { transform: translateY(-6px); }
@@ -143,14 +151,18 @@
     </div>
   </div>
 
+  <p id="sessionStatus" class="session-status" role="status"></p>
+
   <script type="module">
     import { Conversation } from 'https://esm.sh/@elevenlabs/client';
 
     const AGENT_ID = 'agent_7401m7z34qgce88vcxsje4mh74a8';
     const eyes = [document.getElementById('eyeLeft'), document.getElementById('eyeRight')];
     const bars = document.querySelectorAll('.bar');
+    const sessionStatus = document.getElementById('sessionStatus');
 
     let conversation = null;
+    let sessionAttempt = null;
     let isConnected = false;
     let isConnecting = false;
     let audioAnimFrame = null;
@@ -222,6 +234,18 @@
     // ควบคุมการสนทนาด้วยการแตะ คลิก หรือ Spacebar
     let isEnding = false;
     let endAfterConnect = false;
+    function clearSession(attempt) {
+      if (sessionAttempt !== attempt) return;
+      sessionAttempt = null;
+      conversation = null;
+      isConnected = false;
+      document.body.className = '';
+      sessionStatus.textContent = '';
+      if (audioAnimFrame) cancelAnimationFrame(audioAnimFrame);
+      audioAnimFrame = null;
+      bars.forEach(bar => (bar.style.height = '14px'));
+    }
+
     async function controlConversation(action = 'toggle') {
       if (isConnecting) {
         if (action === 'end') endAfterConnect = true;
@@ -229,27 +253,29 @@
       }
       if (isEnding) return;
 
-      // หากกำลังคุยอยู่ -> แตะเพื่อวางสาย
-      if (isConnected && conversation) {
+      if (conversation) {
         if (action === 'start') return;
+        const attempt = sessionAttempt;
         isEnding = true;
+        sessionStatus.textContent = '';
         try {
           await conversation.endSession();
-        } catch (e) {
-          console.error('End session error:', e);
+          clearSession(attempt);
+        } catch (error) {
+          console.error('End session error:', error);
+          if (sessionAttempt === attempt) {
+            sessionStatus.textContent = 'ปิดการสนทนาไม่สำเร็จ แตะหรือกด K เพื่อลองอีกครั้ง';
+          }
+        } finally {
+          isEnding = false;
         }
-        conversation = null;
-        isConnected = false;
-        document.body.className = '';
-        if (audioAnimFrame) cancelAnimationFrame(audioAnimFrame);
-        bars.forEach(bar => (bar.style.height = '14px'));
-        isEnding = false;
         return;
       }
 
       if (action === 'end') return;
 
-      // หากยังไม่เริ่ม -> ขอสิทธิ์ไมค์และเริ่มสนทนา
+      const attempt = {};
+      sessionAttempt = attempt;
       try {
         isConnecting = true;
         document.body.className = 'listening';
@@ -257,40 +283,29 @@
         const permissionStream = await navigator.mediaDevices.getUserMedia({ audio: true });
         permissionStream.getTracks().forEach(track => track.stop());
         if (endAfterConnect) {
-          document.body.className = '';
+          clearSession(attempt);
           return;
         }
 
-        conversation = await Conversation.startSession({
+        const session = await Conversation.startSession({
           agentId: AGENT_ID,
-          onConnect: () => {
-            isConnected = true;
-            document.body.className = 'listening';
-            startAudioLoop();
-          },
-          onDisconnect: () => {
-            isConnected = false;
-            document.body.className = '';
-            if (audioAnimFrame) cancelAnimationFrame(audioAnimFrame);
-            bars.forEach(bar => (bar.style.height = '14px'));
-          },
+          onDisconnect: () => clearSession(attempt),
           onModeChange: (mode) => {
-            if (!isConnected) return;
-            if (mode.mode === 'speaking') {
-              document.body.className = 'speaking';
-            } else {
-              document.body.className = 'listening';
-            }
+            if (sessionAttempt !== attempt) return;
+            document.body.className = mode.mode === 'speaking' ? 'speaking' : 'listening';
           },
-          onError: (err) => {
-            console.error('Conversation error:', err);
-            isConnected = false;
-            document.body.className = '';
+          onError: (error) => {
+            console.error('Conversation error:', error);
           }
         });
+        if (sessionAttempt === attempt) {
+          conversation = session;
+          isConnected = true;
+          startAudioLoop();
+        }
       } catch (error) {
         console.error('Start failed:', error);
-        document.body.className = '';
+        clearSession(attempt);
       } finally {
         isConnecting = false;
         if (endAfterConnect) {
